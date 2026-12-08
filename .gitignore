@@ -1,0 +1,4 @@
+.worktrees/
+firmware/.pio/
+cli/hitsu
+firmware/bootloader/build/

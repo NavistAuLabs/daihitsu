@@ -1,0 +1,23 @@
+#!/bin/bash
+# Flash a hex onto the dongle: start micronucleus waiting, then get the dongle
+# into its bootloader: `hitsu bootloader` if the firmware answers, else a power
+# cycle of its port (HITSU_HUB / HITSU_PORT, see `uhubctl`), else a replug by hand.
+# The daihitsu bootloader only starts on request, so a power cycle only works on
+# a board with no app or with the stock (always-enter) bootloader.
+set -euo pipefail
+hex=${1:?usage: flash firmware.hex}
+mn=${MICRONUCLEUS:-$HOME/.local/share/platformio/packages/tool-micronucleus/micronucleus}
+[ -x "$mn" ] || { echo "micronucleus not found: uvx platformio pkg install -t platformio/tool-micronucleus" >&2; exit 1; }
+
+"$mn" --run --timeout 30 "$hex" &
+mnpid=$!
+sleep 1
+km=${HITSU:-$(command -v hitsu || true)}
+if [ -n "$km" ] && "$km" bootloader 2>/dev/null; then
+  :
+elif [ -n "${HITSU_HUB:-}" ]; then
+  uhubctl -l "$HITSU_HUB" -p "${HITSU_PORT:?}" -a cycle -d 1 >/dev/null
+else
+  echo "Plug the dongle in now." >&2
+fi
+wait $mnpid

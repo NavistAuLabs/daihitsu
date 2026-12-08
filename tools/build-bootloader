@@ -1,0 +1,20 @@
+#!/bin/bash
+# Build micronucleus with daihitsu's config (bootloader only on request).
+# Outputs firmware/bootloader/build/{upgrade.hex,main.hex}:
+#   upgrade.hex  flash with tools/flash to replace the bootloader over USB
+#   main.hex     the bootloader alone, for an ISP programmer (avrdude -c dragon_isp ...)
+set -euo pipefail
+cd "$(dirname "$0")/../firmware/bootloader"
+REV=4dd1b49f39cd9d6fc736a720777ed62f4564e0e2 # micronucleus master, 2026-02-07
+src=build/micronucleus
+if [ ! -d "$src" ]; then
+  git clone -q https://github.com/micronucleus/micronucleus "$src"
+fi
+git -C "$src" checkout -q "$REV"
+mkdir -p "$src/firmware/configuration/daihitsu_t85"
+cp daihitsu_t85/* "$src/firmware/configuration/daihitsu_t85/"
+export PATH="$HOME/.local/share/platformio/packages/toolchain-atmelavr/bin:$PATH"
+make -C "$src/firmware" clean >/dev/null
+make -C "$src/firmware" CONFIG=daihitsu_t85 all
+cp "$src/firmware/upgrade.hex" "$src/firmware/main.hex" build/
+echo "built: $(pwd)/build/upgrade.hex, main.hex"
