@@ -95,9 +95,65 @@ jobs:
           path: daihitsu-*.tar.gz
           retention-days: 1
 
+  package-linux:
+    name: Package Linux (deb & rpm)
+    needs: [gate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: daihitsu-linux-amd64
+      - name: Build .deb and .rpm packages
+        run: |
+          VERSION="${{ needs.gate.outputs.version }}"
+          TAG="${{ needs.gate.outputs.tag }}"
+          mkdir -p pkg/usr/bin pkg/etc/udev/rules.d pkg/DEBIAN out
+          tar xzf "daihitsu-${TAG}-linux-amd64.tar.gz" -C pkg/usr/bin
+          chmod 0755 pkg/usr/bin/hitsu
+          cp packaging/99-daihitsu.rules pkg/etc/udev/rules.d/99-daihitsu.rules
+          cat > pkg/DEBIAN/control << CTRL
+          Package: daihitsu
+          Version: ${VERSION}
+          Architecture: amd64
+          Maintainer: Navist <foss@navist.com.au>
+          Depends: libusb-1.0-0
+          Description: USB HID hardware keyboard dongle CLI (hitsu) for isolated consoles
+          CTRL
+          dpkg-deb --build pkg "out/daihitsu_${VERSION}_amd64.deb"
+
+          sudo apt-get update -q && sudo apt-get install -y -q rpm
+          mkdir -p rpmbuild/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
+          cat > rpmbuild/SPECS/daihitsu.spec << SPEC
+          Name: daihitsu
+          Version: ${VERSION}
+          Release: 1
+          Summary: USB HID hardware keyboard dongle CLI (hitsu) for isolated consoles
+          License: PolyForm-Noncommercial-1.0.0
+          Requires: libusb1
+          %description
+          USB HID hardware keyboard dongle CLI (hitsu) for typing into isolated consoles.
+          %install
+          install -Dm0755 %{_topdir}/../pkg/usr/bin/hitsu %{buildroot}/usr/bin/hitsu
+          install -Dm0644 %{_topdir}/../pkg/etc/udev/rules.d/99-daihitsu.rules %{buildroot}/etc/udev/rules.d/99-daihitsu.rules
+          %files
+          /usr/bin/hitsu
+          /etc/udev/rules.d/99-daihitsu.rules
+          SPEC
+          rpmbuild --define "_topdir $(pwd)/rpmbuild" -bb rpmbuild/SPECS/daihitsu.spec
+          cp rpmbuild/RPMS/x86_64/*.rpm out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daihitsu-linux-packages
+          path: out/*
+          retention-days: 1
+
   release:
     name: Create Release
-    needs: [gate, build]
+    needs: [gate, build, package-linux]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -111,7 +167,7 @@ jobs:
           merge-multiple: true
       - name: Generate SHA256SUMS
         run: |
-          sha256sum daihitsu-*.tar.gz > SHA256SUMS
+          sha256sum daihitsu-*.tar.gz *.deb *.rpm > SHA256SUMS
           cat SHA256SUMS
       - name: Create GitHub Release
         uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
@@ -122,6 +178,8 @@ jobs:
           files: |
             SHA256SUMS
             daihitsu-*.tar.gz
+            *.deb
+            *.rpm
 
   publish-homebrew:
     name: Update Homebrew tap
