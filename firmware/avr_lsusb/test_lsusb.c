@@ -445,7 +445,7 @@ static void test_vendor_requests(void) {
 
     /* 1. REQ_TYPE: 12-byte Vendor OUT = 8 bytes (DATA1) + 4 bytes (DATA0) */
     const uint8_t setup_type[8] = { 0x40, REQ_TYPE, 0, 0, 0, 0, 12, 0 };
-    const uint8_t payload_12[12] = "hello world!";
+    const uint8_t payload_12[12] = {'h','e','l','l','o',' ','w','o','r','l','d','!'};
     send_setup(5, setup_type);
 
     build_token(tok, LSUSB_PID_OUT, 5, 0);
