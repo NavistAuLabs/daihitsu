@@ -1,0 +1,175 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Release even if VERSION is already tagged or repo is private"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Release gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      release: ${{ steps.decide.outputs.release }}
+      version: ${{ steps.decide.outputs.version }}
+      tag: ${{ steps.decide.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Decide whether to release
+        id: decide
+        run: |
+          VERSION=$(tr -d '[:space:]' < VERSION)
+          TAG="v${VERSION}"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.force }}" = "true" ]; then
+            echo "Forced release of ${TAG}."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          elif [ "${{ github.event.repository.private }}" = "true" ]; then
+            echo "Repository is private; releases are disarmed until the public flip."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          elif git ls-remote --exit-code --tags origin "refs/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists; nothing to release."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Releasing ${TAG}."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Build hitsu (${{ matrix.target }})
+    needs: gate
+    if: needs.gate.outputs.release == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            os: macos-15
+            goos: darwin
+            goarch: arm64
+          - target: linux-amd64
+            os: ubuntu-latest
+            goos: linux
+            goarch: amd64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: cli/go.mod
+          cache: true
+          cache-dependency-path: cli/go.sum
+      - name: Install libusb (macOS)
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        run: brew install libusb pkg-config
+      - name: Install libusb (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -y -q libusb-1.0-0-dev pkg-config
+      - name: Build and package hitsu
+        working-directory: cli
+        run: |
+          go test ./...
+          go build -o hitsu .
+          tar czf "../daihitsu-${{ needs.gate.outputs.tag }}-${{ matrix.target }}.tar.gz" hitsu
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: daihitsu-${{ matrix.target }}
+          path: daihitsu-*.tar.gz
+          retention-days: 1
+
+  release:
+    name: Create Release
+    needs: [gate, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        run: |
+          sha256sum daihitsu-*.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3.0.6
+        with:
+          tag_name: ${{ needs.gate.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          files: |
+            SHA256SUMS
+            daihitsu-*.tar.gz
+
+  publish-homebrew:
+    name: Update Homebrew tap
+    needs: [gate, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: NavistAu/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: homebrew-tap
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: daihitsu-darwin-arm64
+          path: artifacts
+      - name: Generate formula
+        run: |
+          VERSION="${{ needs.gate.outputs.version }}"
+          TAG="${{ needs.gate.outputs.tag }}"
+          ARM_SHA=$(shasum -a 256 "artifacts/daihitsu-${TAG}-darwin-arm64.tar.gz" | cut -d' ' -f1)
+          cat > homebrew-tap/Formula/daihitsu.rb << FORMULA
+          class Daihitsu < Formula
+            desc "USB HID hardware keyboard dongle CLI (hitsu) for isolated consoles"
+            homepage "https://github.com/NavistAuLabs/daihitsu"
+            url "https://github.com/NavistAuLabs/daihitsu/releases/download/${TAG}/daihitsu-${TAG}-darwin-arm64.tar.gz"
+            version "${VERSION}"
+            sha256 "${ARM_SHA}"
+            license :cannot_represent
+
+            depends_on :macos
+            depends_on arch: :arm64
+            depends_on "libusb"
+
+            def install
+              bin.install "hitsu"
+            end
+
+            test do
+              assert_match "hitsu", shell_output("#{bin}/hitsu --help 2>&1", 2)
+            end
+          end
+          FORMULA
+      - name: Push formula
+        run: |
+          cd homebrew-tap
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add Formula/daihitsu.rb
+          git commit -m "daihitsu ${{ needs.gate.outputs.tag }}"
+          git push
