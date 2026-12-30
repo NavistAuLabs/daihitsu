@@ -2,6 +2,8 @@
 
 **A USB HID hardware keyboard dongle (`hitsu`) that lets CLI tools and AI agents type into isolated consoles where clipboard paste and SSH cannot reach.**
 
+*(Named after **daihitsu** (代筆) — Japanese for "writing on someone's behalf" / amanuensis; its CLI binary **`hitsu`** (筆, "brush / pen") is what does the actual typing.)*
+
 > **NavistAuLabs project:** Built by **[Navist](https://navist.com.au)** as part of the **[Navist Secrets Ecosystem](https://navist.com.au/case-studies/setec-astronomy)** — pair `daihitsu` with **[shuhi](https://github.com/NavistAu/shuhi)** and **[inkan](https://github.com/NavistAu/inkan)** to inject secrets directly into paste-blocked consoles without ever touching the clipboard or revealing values to an agent.
 
 Built for **Proxmox noVNC/SPICE consoles**, **PiKVM / JetKVM screens**, **BIOS/UEFI & IPMI/iDRAC/BMC consoles**, **bare-metal recovery prompts**, and remote desktop windows that block paste — as well as password fields where OS-level synthetic input is ignored.
